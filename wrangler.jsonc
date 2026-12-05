@@ -4,7 +4,7 @@
   "main": "worker.js",
   "compatibility_date": "2026-11-01",
   "d1_databases": [
-    { "binding": "DB", "database_name": "hesab-db", "database_id": "PUT_DATABASE_ID_HERE" }
+    { "binding": "DB", "database_name": "hesab-db", "database_id": "cbacd937-b2b5-4ae2-99d8-56582f23e443" }
   ],
   "assets": {
     "directory": "./out",
