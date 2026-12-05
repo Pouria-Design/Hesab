@@ -2,11 +2,11 @@
 
 import { useFinance } from "@/context/finance-context";
 import { useTheme } from "@/context/theme-context";
-import { addMonths, byCategory, categoriesOf, categorize, faNum, inMonth, sumOf, toFaDigits, toFaMoney } from "@/lib/finance";
+import { addMonths, byCategory, categoriesOf, categorize, cleanName, faNum, inMonth, sumOf, toFaDigits, toFaMoney } from "@/lib/finance";
 import type { ApexOptions } from "apexcharts";
 import dynamic from "next/dynamic";
 import { useState } from "react";
-import { btnPri, Chip, card, input, MonthNav, muted, PALETTE, pageTitle } from "./ui";
+import { btnPri, btnSec, Chip, card, input, MonthNav, muted, PALETTE, pageTitle } from "./ui";
 
 const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
 
@@ -16,6 +16,9 @@ export default function CategoriesView() {
   const [kw, setKw] = useState("");
   const [kc, setKc] = useState("");
   const [note, setNote] = useState("");
+  const [newName, setNewName] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
 
   if (!month) return null;
 
@@ -44,9 +47,29 @@ export default function CategoriesView() {
 
   const addRule = () => {
     if (!kw.trim() || !kc.trim()) return;
-    write({ action: "rule", keyword: kw.trim(), category: kc.trim() });
+    write({ action: "rule", keyword: kw.trim(), category: cleanName(kc) });
     setKw("");
     setKc("");
+  };
+
+  const cats = categoriesOf(data);
+  const usage = (c: string) => data.tx.filter((t) => t.category === c).length;
+
+  const addCat = () => {
+    const n = cleanName(newName);
+    if (!n) return;
+    write({ action: "category_add", name: n });
+    setNewName("");
+  };
+  const saveEdit = (from: string) => {
+    const to = cleanName(draft);
+    if (to && to !== from) write({ action: "category_rename", from, to });
+    setEditing(null);
+  };
+  const removeCat = (name: string) => {
+    if (confirm(`دسته‌ی «${name}» حذف شود؟ تراکنش‌هایش بی‌دسته می‌شوند و قانون‌ها و بودجه‌اش پاک می‌شوند.`)) {
+      write({ action: "category_delete", name });
+    }
   };
 
   const donut: ApexOptions = {
@@ -139,8 +162,69 @@ export default function CategoriesView() {
 
       <div className={`${card} space-y-4`}>
         <div>
+          <h2 className="text-base font-medium text-gray-900 dark:text-white">مدیریت دسته‌ها</h2>
+          <p className={muted}>ویرایش نام، تغییر در همه‌ی تراکنش‌ها، قانون‌ها و بودجه‌ها را هم عوض می‌کند. حذف، دسته را از همه‌جا پاک می‌کند.</p>
+        </div>
+        {cats.map((c) => (
+          <div key={c} className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 py-2 last:border-0 dark:border-gray-800">
+            {editing === c ? (
+              <input
+                className={`${input} max-w-xs`}
+                value={draft}
+                autoFocus
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") saveEdit(c);
+                  if (e.key === "Escape") setEditing(null);
+                }}
+              />
+            ) : (
+              <span className="text-sm text-gray-800 dark:text-white/90">
+                {c} <span className={muted}>({toFaDigits(String(usage(c)))} تراکنش)</span>
+              </span>
+            )}
+            <div className="flex gap-2">
+              {editing === c ? (
+                <>
+                  <button type="button" onClick={() => saveEdit(c)} className={`${btnPri} h-9 px-3 text-xs`}>
+                    ذخیره
+                  </button>
+                  <button type="button" onClick={() => setEditing(null)} className={`${btnSec} h-9 px-3 text-xs`}>
+                    انصراف
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditing(c);
+                      setDraft(c);
+                    }}
+                    className={`${btnSec} h-9 px-3 text-xs`}
+                  >
+                    ویرایش
+                  </button>
+                  <button type="button" onClick={() => removeCat(c)} className={`${btnSec} h-9 px-3 text-xs text-red-500`}>
+                    حذف
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        ))}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto]">
+          <input className={input} placeholder="نام دسته‌ی جدید" value={newName} onChange={(e) => setNewName(e.target.value)} />
+          <button type="button" onClick={addCat} className={btnPri}>
+            افزودن دسته
+          </button>
+        </div>
+      </div>
+
+      <div className={`${card} space-y-4`}>
+        <div>
           <h2 className="text-base font-medium text-gray-900 dark:text-white">قوانین دسته‌بندی خودکار</h2>
-          <p className={muted}>اگر کلیدواژه داخل عنوان تراکنش باشد، تراکنش در دسته‌ی مربوطه قرار می‌گیرد. قانون جدید فقط اضافه می‌شود؛ حذف از شیت «قوانین» انجام می‌شود.</p>
+          <p className={muted}>اگر کلیدواژه داخل عنوان تراکنش باشد، تراکنش در دسته‌ی مربوطه قرار می‌گیرد.</p>
         </div>
 
         {plan.length > 0 && (
@@ -156,7 +240,7 @@ export default function CategoriesView() {
         {note && <p className={muted}>{note}</p>}
 
         {data.rules.map((r, i) => (
-          <div key={`${r[0]}-${i}`} className="flex items-center justify-between border-b border-gray-100 py-2 text-sm last:border-0 dark:border-gray-800">
+          <div key={`${r[0]}-${r[1]}-${i}`} className="flex items-center justify-between border-b border-gray-100 py-2 text-sm last:border-0 dark:border-gray-800">
             <span className="text-gray-800 dark:text-white/90">{r[0]}</span>
             <Chip>{r[1]}</Chip>
           </div>
@@ -169,7 +253,7 @@ export default function CategoriesView() {
           </button>
         </div>
         <datalist id="cats">
-          {categoriesOf(data).map((c) => (
+          {cats.map((c) => (
             <option key={c} value={c} />
           ))}
         </datalist>

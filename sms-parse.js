@@ -1,17 +1,45 @@
-// پارسر پیامک بانک بلو: خط‌به‌خط و با کلمات کلیدی (مثل نسخه‌ی Apps Script)
+// پارسر پیامک بانک بلو، نام‌ها و دسته‌بندی؛ در Worker و تست‌ها استفاده می‌شود
 export const norm = (s) =>
   s
-    .replace(/[\u200C\u200E\u200F\u064B-\u0652\u0670]/g, "")
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
+    .replace(/[\u064B-\u0652\u0670]/g, "")
     .replace(/[\u00A0\t]/g, " ")
     .replace(/ي/g, "ی")
     .replace(/ك/g, "ک")
     .replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))
     .replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
 
+// نام دسته و عنوان را مرتب می‌کند تا نسخه‌های ظاهراً یکسان یکی شوند
+export const cleanName = (s) =>
+  String(s ?? "")
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
+    .replace(/[\u00A0\t]/g, " ")
+    .replace(/ي/g, "ی")
+    .replace(/ك/g, "ک")
+    .replace(/\s+/g, " ")
+    .trim();
+
 export const isBank = (raw) => norm(raw).split(/\r?\n/).some((l) => /^بلو(\s|$)/.test(l.trim()));
 
 const money = /([\d,٬]+)\s*ریال/;
 const toToman = (s) => Math.round(+s.replace(/[,٬]/g, "") / 10);
+
+// بدنه‌ی درخواست: اختیاری با «TITLE: عنوان» و خط «---SMS---» قبل از متن پیامک
+export function splitBody(body) {
+  const text = String(body).replace(/\r\n/g, "\n");
+  const sep = "\n---SMS---\n";
+  const i = text.indexOf(sep);
+  if (i === -1) return { title: "", raw: text };
+  const head = text.slice(0, i).replace(/^\s*TITLE:\s*/, "");
+  return { title: cleanName(head).slice(0, 120), raw: text.slice(i + sep.length) };
+}
+
+// اولین قانونی که کلیدواژه‌اش داخل عنوان باشد
+export function categorizeTitle(title, rules) {
+  const n = norm(cleanName(title)).toLowerCase();
+  const r = rules.find((x) => x.keyword && n.includes(norm(cleanName(x.keyword)).toLowerCase()));
+  return r ? r.category : "";
+}
 
 // مبلغ‌ها به تومان؛ موجودی null می‌شود اگر در پیامک نباشد
 export function parseSms(raw) {

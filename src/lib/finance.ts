@@ -23,6 +23,7 @@ export interface Data {
   budgets: string[][]; // [دسته، سقف ماهانه]
   settings: Record<string, string>;
   balance?: { value: number; at: string } | null;
+  categories: string[];
 }
 
 export interface NewTx {
@@ -43,9 +44,12 @@ export type Op =
   | { action: "delete"; id: string }
   | { action: "budget"; category: string; amount: number }
   | { action: "setting"; key: string; value: string }
-  | { action: "rule"; keyword: string; category: string };
+  | { action: "rule"; keyword: string; category: string }
+  | { action: "category_add"; name: string }
+  | { action: "category_rename"; from: string; to: string }
+  | { action: "category_delete"; name: string };
 
-export const EMPTY: Data = { tx: [], accounts: [], rules: [], budgets: [], settings: {} };
+export const EMPTY: Data = { tx: [], accounts: [], rules: [], budgets: [], settings: {}, categories: [] };
 export const DEFAULT_CATS = ["خوراک", "حمل‌ونقل", "قبض", "خرید", "سلامت", "سایر"];
 export const MONTHS = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"];
 
@@ -59,6 +63,16 @@ export const toFaMoney = (n: number) => `${faNum(n)} تومان`;
 export function toEnDigits(s: string): string {
   return s.replace(/[۰-۹]/g, (d) => String(FA.indexOf(d))).replace(/[٠-٩]/g, (d) => String(AR.indexOf(d)));
 }
+
+// نام دسته و عنوان را مرتب می‌کند تا نسخه‌های ظاهراً یکسان (ی/ي، نیم‌فاصله) یکی شوند
+export const cleanName = (s: string): string =>
+  s
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
+    .replace(/[\u00A0\t]/g, " ")
+    .replace(/ي/g, "ی")
+    .replace(/ك/g, "ک")
+    .replace(/\s+/g, " ")
+    .trim();
 
 export const parseAmount = (s: string) => +toEnDigits(s).replace(/\D/g, "") || 0;
 
@@ -132,14 +146,18 @@ export function categorize(title: string, rules: string[][]): string {
 }
 
 export function categoriesOf(d: Data): string[] {
-  return [
-    ...new Set([
-      ...DEFAULT_CATS,
-      ...d.budgets.map((r) => r[0]),
-      ...d.rules.map((r) => r[1]),
-      ...d.tx.map((t) => t.category).filter(Boolean),
-    ]),
-  ];
+  const all = [
+    ...(d.categories ?? []),
+    ...d.budgets.map((r) => r[0]),
+    ...d.rules.map((r) => r[1]),
+    ...d.tx.map((t) => t.category),
+  ]
+    .map(cleanName)
+    .filter(Boolean);
+  // نسخه‌های ظاهراً یکسان فقط یک بار نشان داده می‌شوند
+  const seen = new Map<string, string>();
+  for (const c of all) if (!seen.has(norm(c))) seen.set(norm(c), c);
+  return [...seen.values()];
 }
 
 // موجودی حساب = موجودی داخل آخرین پیامک بانک؛ مبلغ تراکنش‌ها روی آن اثری ندارد
@@ -182,7 +200,35 @@ export function applyOp(d: Data, op: Op): Data {
     case "setting":
       return { ...d, settings: { ...d.settings, [op.key]: op.value } };
     case "rule":
+      if (d.rules.some((r) => r[0] === op.keyword && r[1] === op.category)) return d;
       return { ...d, rules: [...d.rules, [op.keyword, op.category]] };
+    case "category_add": {
+      const name = cleanName(op.name);
+      const cats = d.categories ?? [];
+      if (!name || cats.some((c) => norm(c) === norm(name))) return d;
+      return { ...d, categories: [...cats, name] };
+    }
+    case "category_rename": {
+      const from = cleanName(op.from), to = cleanName(op.to);
+      if (!to || from === to) return d;
+      return {
+        ...d,
+        categories: [...new Set([...(d.categories ?? []).filter((c) => c !== from), to])],
+        tx: d.tx.map((t) => (t.category === from ? { ...t, category: to } : t)),
+        rules: d.rules.map((r) => (r[1] === from ? [r[0], to] : r)),
+        budgets: d.budgets.map((r) => (r[0] === from ? [to, r[1]] : r)),
+      };
+    }
+    case "category_delete": {
+      const name = cleanName(op.name);
+      return {
+        ...d,
+        categories: (d.categories ?? []).filter((c) => c !== name),
+        tx: d.tx.map((t) => (t.category === name ? { ...t, category: "" } : t)),
+        rules: d.rules.filter((r) => r[1] !== name),
+        budgets: d.budgets.filter((r) => r[0] !== name),
+      };
+    }
   }
 }
 
