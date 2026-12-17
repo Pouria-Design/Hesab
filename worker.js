@@ -1,4 +1,4 @@
-import { categorizeTitle, cleanName, isBank, jnow, parseSms, splitBody, titleHas } from "./sms-parse.js";
+import { IGNORE_CAT, categorizeTitle, cleanName, isBank, jnow, parseSms, splitBody, titleHas } from "./sms-parse.js";
 
 const H = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: H });
@@ -10,7 +10,7 @@ async function sha256Hex(text) {
 
 async function ensureCat(db, name) {
   const n = cleanName(name || "");
-  if (n) await db.prepare("INSERT OR IGNORE INTO categories (name, parent) VALUES (?, '')").bind(n).run();
+  if (n && n !== IGNORE_CAT) await db.prepare("INSERT OR IGNORE INTO categories (name, parent) VALUES (?, '')").bind(n).run();
 }
 
 async function parentOf(db, name) {
@@ -81,7 +81,7 @@ async function recategorize(db, oldKw, oldCat, newKw) {
 async function loadAll(env) {
   const db = env.DB;
   const [tx, acc, rules, budgets, settings, cats] = await db.batch([
-    db.prepare("SELECT id, date, time, type, subtype, total, amount, rand, balance, account, title, source, category FROM tx ORDER BY sort_at"),
+    db.prepare("SELECT id, date, time, type, subtype, total, amount, rand, balance, account, title, source, category FROM tx WHERE category <> ? ORDER BY sort_at").bind(IGNORE_CAT),
     db.prepare("SELECT last4, name FROM accounts ORDER BY last4"),
     db.prepare("SELECT id, keyword, category FROM rules ORDER BY id"),
     db.prepare("SELECT category, amount FROM budgets"),
@@ -151,6 +151,8 @@ async function apply(env, b) {
         .prepare("INSERT INTO rules (keyword, category) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM rules WHERE keyword = ? AND category = ?)")
         .bind(kw, cat, kw, cat)
         .run();
+      // تراکنش‌های قبلی که عنوانشان کلیدواژه‌ی جدید را دارد، همین حالا دسته‌بندی (یا نادیده) می‌شوند
+      await recategorize(db, null, "", kw);
       return;
     }
     case "rule_update": {

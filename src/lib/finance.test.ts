@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  EMPTY, addMonths, applyOp, balanceOf, budgetAlerts, byMain, categorize, categoriesOf, findDuplicates,
+  EMPTY, IGNORE_CAT, addMonths, applyOp, balanceOf, budgetAlerts, byMain, categorize, categoriesOf, findDuplicates,
   forecastSpend, mainNames, parseAmount, spentWithParents, subsOf, yearSummary, type Data, type Tx,
 } from "./finance";
 
@@ -93,5 +93,11 @@ const del = applyOp(base, { action: "rule_delete", id: "1" });
 assert.equal(del.rules.length, 0);
 assert.equal(del.tx.find((t) => t.id === "t1")!.category, "");
 assert.equal(del.tx.find((t) => t.id === "t2")!.category, "دستی");
+
+// کلیدواژه‌ی نادیده: تراکنش‌ها از همه‌جا حذف شوند
+const ign: Data = { ...EMPTY, tx: [mk({ id: "p", title: "انتقال موقت" }), mk({ id: "q", title: "خرید نان", category: "خوراک" })] };
+const ig = applyOp(ign, { action: "rule", keyword: "موقت", category: IGNORE_CAT });
+assert.equal(ig.tx.length, 1, "تراکنش نادیده باید حذف شود");
+assert.ok(!categoriesOf(ig).includes(IGNORE_CAT));
 
 console.log("finance tests passed");

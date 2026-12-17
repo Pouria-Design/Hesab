@@ -3,7 +3,7 @@
 import { useFinance } from "@/context/finance-context";
 import { useTheme } from "@/context/theme-context";
 import {
-  addMonths, byCategory, byMain, categoriesOf, categorize, cleanName, faNum, inMonth, mainNames, subsOf, sumOf, toFaDigits, toFaMoney,
+  IGNORE_CAT, addMonths, byCategory, byMain, categoriesOf, categorize, cleanName, faNum, inMonth, mainNames, subsOf, sumOf, toFaDigits, toFaMoney,
 } from "@/lib/finance";
 import type { ApexOptions } from "apexcharts";
 import dynamic from "next/dynamic";
@@ -12,6 +12,7 @@ import { Chip, MonthNav, PALETTE, btnPri, btnSec, card, input, muted, pageTitle 
 
 const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
 const small = "h-9 px-3 text-xs";
+const catLabel = (c: string) => (c === IGNORE_CAT ? "نادیده (حذف از حساب‌ها)" : c);
 
 export default function CategoriesView() {
   const { data, month, shift, write } = useFinance();
@@ -292,6 +293,7 @@ export default function CategoriesView() {
             <div key={`edit-${i}`} className="grid grid-cols-1 gap-2 border-b border-gray-100 py-2 sm:grid-cols-[1fr_1fr_auto_auto] dark:border-gray-800">
               <input className={input} value={rkw} onChange={(e) => setRkw(e.target.value)} placeholder="کلیدواژه" />
               <select className={input} value={rcat} onChange={(e) => setRcat(e.target.value)}>
+                <option value={IGNORE_CAT}>نادیده گرفتن (حذف از حساب‌ها)</option>
                 {cats.map((c) => (
                   <option key={c} value={c}>{c}</option>
                 ))}
@@ -301,7 +303,7 @@ export default function CategoriesView() {
             </div>
           ) : (
             <div key={`${r[0]}-${r[1]}-${i}`} className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 py-2 text-sm last:border-0 dark:border-gray-800">
-              <span className="flex items-center gap-2 text-gray-800 dark:text-white/90">{r[0]} <Chip>{r[1]}</Chip></span>
+              <span className="flex items-center gap-2 text-gray-800 dark:text-white/90">{r[0]} <Chip>{catLabel(r[1])}</Chip></span>
               <div className="flex gap-2">
                 <button type="button" disabled={!r[2]} onClick={() => startRuleEdit(r)} className={`${btnSec} ${small} disabled:opacity-40`}>ویرایش</button>
                 <button type="button" disabled={!r[2]} onClick={() => removeRule(r[2], r[0])} className={`${btnSec} ${small} text-red-500 disabled:opacity-40`}>حذف</button>
@@ -314,7 +316,8 @@ export default function CategoriesView() {
           <input className={input} placeholder="کلیدواژه" value={kw} onChange={(e) => setKw(e.target.value)} />
           <select className={input} value={kc} onChange={(e) => setKc(e.target.value)}>
             <option value="">زیردسته را انتخاب کن</option>
-            {cats.map((c) => (
+            <option value={IGNORE_CAT}>نادیده گرفتن (حذف از حساب‌ها)</option>
+                {cats.map((c) => (
               <option key={c} value={c}>{c}</option>
             ))}
           </select>

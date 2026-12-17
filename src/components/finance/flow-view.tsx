@@ -9,19 +9,16 @@ import { MonthNav, card, muted, pageTitle } from "./ui";
 const W = 1000;
 const H = 560;
 const NODE_W = 14;
-const BOX_H = 40;
-const CHAR_W = 7.4;
-const MAX_NAME = 24;
+const LABEL_FS = 11.5; // اندازه‌ی متن در واحد نمودار؛ با عرض نمودار تنظیم می‌شود
+const LABEL_H = 46; // فاصله‌ی عمودی برچسب‌ها در واحد نمودار
 
 interface Label {
   id: string;
   name: string;
   value: string;
-  boxX: number;
-  boxY: number;
-  boxW: number;
-  textX: number;
-  anchor: "start" | "end";
+  top: number;
+  left?: number;
+  right?: number;
 }
 
 function ribbon(l: PlacedLink): string {
@@ -29,7 +26,7 @@ function ribbon(l: PlacedLink): string {
   return `M${l.sx},${l.y0} C${mx},${l.y0} ${mx},${l.y1} ${l.tx},${l.y1} L${l.tx},${l.y1 + l.h} C${mx},${l.y1 + l.h} ${mx},${l.y0 + l.h} ${l.sx},${l.y0 + l.h} Z`;
 }
 
-// برچسب هر گره: عنوان بالا و مبلغ زیرش، داخل یک جعبه‌ی سفید؛ برچسب‌های نزدیک هم پایین‌تر می‌روند
+// ستون اول: برچسب سمت چپ نود؛ بقیه: سمت راست نود. برچسب‌های نزدیک هم پایین‌تر چیده می‌شوند
 function makeLabels(nodes: PlacedNode[]): { items: Label[]; bottom: number } {
   const items: Label[] = [];
   let bottom = 0;
@@ -37,24 +34,12 @@ function makeLabels(nodes: PlacedNode[]): { items: Label[]; bottom: number } {
     const ns = nodes.filter((n) => n.col === c).sort((a, b) => a.y + a.h / 2 - (b.y + b.h / 2));
     let prev = -Infinity;
     for (const n of ns) {
-      const name = n.label.length > MAX_NAME ? `${n.label.slice(0, MAX_NAME - 1)}…` : n.label;
-      const value = faNum(n.value);
-      const boxW = Math.max(name.length, value.length) * CHAR_W + 18;
-      const boxY = Math.max(n.y + n.h / 2 - BOX_H / 2, prev + 6);
-      prev = boxY + BOX_H;
-      bottom = Math.max(bottom, boxY + BOX_H);
-      const left = c === 0;
-      const boxX = left ? n.x - 12 - boxW : n.x + NODE_W + 10;
-      items.push({
-        id: n.id,
-        name,
-        value,
-        boxX,
-        boxY,
-        boxW,
-        textX: left ? boxX + boxW - 9 : boxX + 9,
-        anchor: left ? "end" : "start",
-      });
+      const center = n.y + n.h / 2;
+      const top = Math.max(center - LABEL_H / 2, prev + 6);
+      prev = top + LABEL_H;
+      bottom = Math.max(bottom, top + LABEL_H);
+      const base = { id: n.id, name: n.label, value: faNum(n.value), top };
+      items.push(c === 0 ? { ...base, right: W - (n.x - 10) } : { ...base, left: n.x + NODE_W + 10 });
     }
   }
   return { items, bottom };
@@ -65,7 +50,6 @@ export default function FlowView() {
   const [shown, setShown] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
 
-  // با تغییر ماه یا داده، انیمیشن دوباره از اول اجرا می‌شود
   useEffect(() => {
     setShown(false);
     const t = setTimeout(() => setShown(true), 60);
@@ -97,57 +81,61 @@ export default function FlowView() {
             return (
               <>
                 <div className="overflow-x-auto">
-                  <svg
-                    viewBox={`0 0 ${W} ${VH}`}
-                    className="mx-auto w-full min-w-[820px] md:min-w-0"
-                    role="img"
-                    aria-label="نمودار جریان مالی"
-                  >
-                    <defs>
-                      <clipPath id="flow-reveal">
-                        <rect x={0} y={0} height={VH} width={shown ? W : 0} style={{ transition: "width 1.4s cubic-bezier(.2,.7,.2,1)" }} />
-                      </clipPath>
-                    </defs>
-                    <g clipPath="url(#flow-reveal)">
-                      {L.links.map((l, i) => {
-                        const dim = hover !== null && hover !== l.source && hover !== l.target;
-                        return (
-                          <path
-                            key={`${l.source}-${l.target}-${i}`}
-                            d={ribbon(l)}
-                            fill={l.color}
-                            fillOpacity={dim ? 0.1 : 0.45}
-                            onMouseEnter={() => setHover(l.target)}
-                            onMouseLeave={() => setHover(null)}
-                            style={{ transition: "fill-opacity .3s ease" }}
-                          />
-                        );
-                      })}
-                    </g>
-                    {L.nodes.map((n) => (
-                      <rect
-                        key={`bar-${n.id}`}
-                        x={n.x}
-                        y={n.y}
-                        width={NODE_W}
-                        height={Math.max(n.h, 2)}
-                        rx={3}
-                        fill={n.color}
-                        style={{ opacity: shown ? 1 : 0, transition: "opacity .5s ease .5s" }}
-                      />
-                    ))}
-                    {items.map((it) => (
-                      <g key={`lbl-${it.id}`} style={{ opacity: shown ? 1 : 0, transition: "opacity .6s ease .8s" }}>
-                        <rect x={it.boxX} y={it.boxY} width={it.boxW} height={BOX_H} rx={8} className="fill-white/95 stroke-gray-200 dark:fill-gray-900/95 dark:stroke-gray-700" strokeWidth={1} />
-                        <text x={it.textX} y={it.boxY + 16} textAnchor={it.anchor} fontSize={13} fontWeight={600} className="fill-gray-900 dark:fill-gray-100">
-                          {it.name}
-                        </text>
-                        <text x={it.textX} y={it.boxY + 32} textAnchor={it.anchor} fontSize={12} className="fill-gray-500 dark:fill-gray-400">
-                          {it.value}
-                        </text>
+                  <div className="relative mx-auto w-full min-w-[760px] md:min-w-0" style={{ containerType: "inline-size", aspectRatio: `${W} / ${VH}` }}>
+                    <svg viewBox={`0 0 ${W} ${VH}`} className="absolute inset-0 h-full w-full" role="img" aria-label="نمودار جریان مالی">
+                      <defs>
+                        <clipPath id="flow-reveal">
+                          <rect x={0} y={0} height={VH} width={shown ? W : 0} style={{ transition: "width 1.4s cubic-bezier(.2,.7,.2,1)" }} />
+                        </clipPath>
+                      </defs>
+                      <g clipPath="url(#flow-reveal)">
+                        {L.links.map((l, i) => {
+                          const dim = hover !== null && hover !== l.source && hover !== l.target;
+                          return (
+                            <path
+                              key={`${l.source}-${l.target}-${i}`}
+                              d={ribbon(l)}
+                              fill={l.color}
+                              fillOpacity={dim ? 0.1 : 0.45}
+                              onMouseEnter={() => setHover(l.target)}
+                              onMouseLeave={() => setHover(null)}
+                              style={{ transition: "fill-opacity .3s ease" }}
+                            />
+                          );
+                        })}
                       </g>
+                      {L.nodes.map((n) => (
+                        <rect
+                          key={`bar-${n.id}`}
+                          x={n.x}
+                          y={n.y}
+                          width={NODE_W}
+                          height={Math.max(n.h, 2)}
+                          rx={3}
+                          fill={n.color}
+                          style={{ opacity: shown ? 1 : 0, transition: "opacity .5s ease .5s" }}
+                        />
+                      ))}
+                    </svg>
+
+                    {items.map((it) => (
+                      <div
+                        key={`lbl-${it.id}`}
+                        className="pointer-events-none absolute whitespace-nowrap rounded-md bg-white/50 px-1.5 py-0.5 leading-tight dark:bg-gray-900/50"
+                        style={{
+                          top: `${(it.top / VH) * 100}%`,
+                          ...(it.left !== undefined ? { left: `${(it.left / W) * 100}%` } : { right: `${((it.right ?? 0) / W) * 100}%` }),
+                          fontSize: `${(LABEL_FS / W) * 100}cqw`,
+                          textAlign: it.left !== undefined ? "start" : "end",
+                          opacity: shown ? 1 : 0,
+                          transition: "opacity .6s ease .8s",
+                        }}
+                      >
+                        <div className="font-semibold text-gray-900 dark:text-gray-100">{it.name}</div>
+                        <div className="text-gray-600 dark:text-gray-400">{it.value}</div>
+                      </div>
                     ))}
-                  </svg>
+                  </div>
                 </div>
                 <p className={`${muted} mt-3 text-center md:hidden`}>در موبایل برای دیدن کامل، نمودار را به چپ و راست بکش.</p>
               </>

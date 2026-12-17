@@ -53,6 +53,9 @@ export type Op =
   | { action: "category_rename"; from: string; to: string }
   | { action: "category_delete"; name: string };
 
+// دسته‌ی ویژه: تراکنش‌های این دسته از همه‌جای برنامه حذف می‌شوند
+export const IGNORE_CAT = "__ignore__";
+
 export const EMPTY: Data = { tx: [], accounts: [], rules: [], budgets: [], settings: {}, categories: [], parents: {} };
 export const DEFAULT_CATS = ["خوراک", "حمل‌ونقل", "قبض", "خرید", "سلامت", "سایر"];
 export const MONTHS = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"];
@@ -160,7 +163,7 @@ export function categoriesOf(d: Data): string[] {
     ...d.tx.map((t) => t.category),
   ]
     .map(cleanName)
-    .filter(Boolean);
+    .filter((c) => c && c !== IGNORE_CAT);
   const seen = new Map<string, string>();
   for (const c of all) if (!seen.has(norm(c))) seen.set(norm(c), c);
   return [...seen.values()];
@@ -224,6 +227,9 @@ function recategorizeTx(tx: Tx[], oldKw: string | null, oldCat: string, newKw: s
   });
 }
 
+// تراکنش‌های نادیده در برنامه نمایش داده نمی‌شوند
+const hideIgnored = (tx: Tx[]): Tx[] => tx.filter((t) => t.category !== IGNORE_CAT);
+
 export function applyOp(d: Data, op: Op): Data {
   const parents = d.parents ?? {};
   const cats = d.categories ?? [];
@@ -251,7 +257,8 @@ export function applyOp(d: Data, op: Op): Data {
       return { ...d, settings: { ...d.settings, [op.key]: op.value } };
     case "rule": {
       if (d.rules.some((r) => r[0] === op.keyword && r[1] === op.category)) return d;
-      return { ...d, rules: [...d.rules, [op.keyword, op.category]] };
+      const rules = [...d.rules, [op.keyword, op.category]];
+      return { ...d, rules, tx: hideIgnored(recategorizeTx(d.tx, null, "", cleanName(op.keyword), rules)) };
     }
     case "rule_update": {
       const old = d.rules.find((r) => r[2] === op.id);
@@ -259,13 +266,13 @@ export function applyOp(d: Data, op: Op): Data {
       const kw = cleanName(op.keyword), cat = cleanName(op.category);
       if (!kw || !cat) return d;
       const rules = d.rules.map((r) => (r[2] === op.id ? [kw, cat, op.id] : r));
-      return { ...d, rules, tx: recategorizeTx(d.tx, old[0], old[1], kw, rules) };
+      return { ...d, rules, tx: hideIgnored(recategorizeTx(d.tx, old[0], old[1], kw, rules)) };
     }
     case "rule_delete": {
       const old = d.rules.find((r) => r[2] === op.id);
       if (!old) return d;
       const rules = d.rules.filter((r) => r[2] !== op.id);
-      return { ...d, rules, tx: recategorizeTx(d.tx, old[0], old[1], null, rules) };
+      return { ...d, rules, tx: hideIgnored(recategorizeTx(d.tx, old[0], old[1], null, rules)) };
     }
     case "category_add": {
       const name = cleanName(op.name);

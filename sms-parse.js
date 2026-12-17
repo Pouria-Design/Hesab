@@ -18,6 +18,9 @@ export const cleanName = (s) =>
     .replace(/\s+/g, " ")
     .trim();
 
+// دسته‌ی ویژه: تراکنش‌هایی که با این دسته ثبت شوند، از همه‌جای برنامه حذف می‌شوند
+export const IGNORE_CAT = "__ignore__";
+
 export const isBank = (raw) => norm(raw).split(/\r?\n/).some((l) => /^بلو(\s|$)/.test(l.trim()));
 
 const money = /([\d,٬]+)\s*ریال/;
