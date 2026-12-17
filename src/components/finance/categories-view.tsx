@@ -38,6 +38,10 @@ export default function CategoriesView() {
   const mains = (Object.entries(mainTotals) as [string, number][]).sort((a, b) => b[1] - a[1]);
   const structure = mainNames(data);
   const cats = categoriesOf(data);
+  // دسته‌هایی که برایشان کلیدواژه ثبت شده و می‌توان زیردسته‌ی یک دسته‌ی اصلی‌شان کرد
+  const ruleCats = [...new Set(data.rules.map((r) => cleanName(r[1])))].filter((c) => c && c !== IGNORE_CAT);
+  const pickable = (main: string) =>
+    ruleCats.filter((c) => c !== main && subsOf(data, c).length === 0 && subsOf(data, main).indexOf(c) === -1);
   const plan = data.tx
     .filter((t) => t.title && !t.category)
     .map((t) => ({ t, cat: categorize(t.title, data.rules) }))
@@ -254,14 +258,25 @@ export default function CategoriesView() {
               </div>
             ))}
 
-            <div className="flex flex-wrap gap-2 pr-6">
-              <input
-                className={`${input} max-w-xs`}
-                placeholder="زیردسته‌ی جدید"
-                value={subDraft[m] ?? ""}
-                onChange={(e) => setSubDraft({ ...subDraft, [m]: e.target.value })}
-              />
-              <button type="button" onClick={() => addSub(m)} className={`${btnSec} ${small}`}>افزودن زیردسته</button>
+            <div className="flex flex-wrap items-center gap-2 pr-6">
+              {pickable(m).length ? (
+                <select
+                  className={`${input} h-9 w-auto min-w-56 text-xs`}
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) moveSub(e.target.value, m);
+                  }}
+                >
+                  <option value="" disabled>افزودن زیردسته از دسته‌های دارای کلیدواژه…</option>
+                  {pickable(m).map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              ) : (
+                <span className={muted}>
+                  دسته‌ای با کلیدواژه برای افزودن به اینجا نیست. ابتدا برای یک دسته، کلیدواژه بساز.
+                </span>
+              )}
             </div>
           </div>
         ))}

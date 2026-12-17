@@ -191,6 +191,7 @@ async function apply(env, b) {
       }
       if (!(await canBeChild(db, name, parent))) return;
       await db.prepare("INSERT OR IGNORE INTO categories (name, parent) VALUES (?, '')").bind(parent).run();
+      await db.prepare("INSERT OR IGNORE INTO categories (name, parent) VALUES (?, '')").bind(name).run();
       await db.prepare("UPDATE categories SET parent = ? WHERE name = ?").bind(parent, name).run();
       return;
     }
