@@ -70,7 +70,10 @@ export function buildFlow(d: Data, month: string): Flow {
 // محاسبه‌ی مختصات: هر ستون عمودی وسط قرار می‌گیرد و مقیاس همه‌ی ستون‌ها یکسان است
 export function layout(flow: Flow, W: number, H: number, nodeW = 14, gap = 12): { nodes: PlacedNode[]; links: PlacedLink[] } | null {
   if (!flow.nodes.length) return null;
-  const colX = (c: number) => 10 + c * ((W - 230) / 3);
+  // جای برچسب‌ها: ستون اول برچسبش سمت چپ است و ستون آخر سمت راست
+  const X0 = 190;
+  const X3 = W - 250;
+  const colX = (c: number) => X0 + (c * (X3 - X0)) / 3;
   const perCol = [0, 1, 2, 3].map((c) => flow.nodes.filter((n) => n.col === c));
   const scale = Math.min(
     ...perCol.filter((ns) => ns.length).map((ns) => (H - gap * (ns.length - 1)) / ns.reduce((a, n) => a + n.value, 0))
