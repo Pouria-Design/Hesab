@@ -1,5 +1,7 @@
 "use client";
 
+import { spentWithParents } from "@/lib/finance";
+
 import { useFinance } from "@/context/finance-context";
 import { byCategory, categoriesOf, faNum, inMonth, parseAmount, sumOf, toFaDigits, type Data } from "@/lib/finance";
 import { btnSec, card, input, MonthNav, muted, pageTitle } from "./ui";
@@ -22,7 +24,7 @@ export default function BudgetView() {
   if (!month) return null;
 
   const expenses = inMonth(data, month, "برداشت");
-  const spent = byCategory(expenses);
+  const spent = spentWithParents(data, expenses);
   const total = sumOf(expenses);
   const names = [...new Set([...categoriesOf(data), ...Object.keys(spent)])];
   const limitOf = (c: string) => +(data.budgets.find((r) => r[0] === c)?.[1] ?? 0);

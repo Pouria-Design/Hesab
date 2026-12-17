@@ -2,7 +2,7 @@
 
 import { logout } from "@/components/auth-gate";
 import { useFinance } from "@/context/finance-context";
-import { GearIcon, LayoutGridIcon, ListIcon, LockIcon, PieChartIcon, TagIcon } from "@/icons";
+import { BarChartIcon, GearIcon, LayoutGridIcon, ListIcon, LockIcon, PieChartIcon, TagIcon } from "@/icons";
 import { toFaDigits } from "@/lib/finance";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -22,6 +22,7 @@ const SECTIONS: { title: string; items: { href: string; label: string; icon: Ico
     items: [
       { href: "/categories", label: "دسته‌بندی‌ها", icon: TagIcon },
       { href: "/budget", label: "بودجه", icon: PieChartIcon },
+      { href: "/flow", label: "جریان مالی", icon: BarChartIcon },
     ],
   },
 ];

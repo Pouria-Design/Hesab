@@ -9,7 +9,6 @@ export const norm = (s) =>
     .replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))
     .replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
 
-// نام دسته و عنوان را مرتب می‌کند تا نسخه‌های ظاهراً یکسان یکی شوند
 export const cleanName = (s) =>
   String(s ?? "")
     .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
@@ -24,7 +23,6 @@ export const isBank = (raw) => norm(raw).split(/\r?\n/).some((l) => /^بلو(\s|
 const money = /([\d,٬]+)\s*ریال/;
 const toToman = (s) => Math.round(+s.replace(/[,٬]/g, "") / 10);
 
-// بدنه‌ی درخواست: اختیاری با «TITLE: عنوان» و خط «---SMS---» قبل از متن پیامک
 export function splitBody(body) {
   const text = String(body).replace(/\r\n/g, "\n");
   const sep = "\n---SMS---\n";
@@ -34,14 +32,14 @@ export function splitBody(body) {
   return { title: cleanName(head).slice(0, 120), raw: text.slice(i + sep.length) };
 }
 
-// اولین قانونی که کلیدواژه‌اش داخل عنوان باشد
+export const titleHas = (title, kw) =>
+  norm(cleanName(title)).toLowerCase().includes(norm(cleanName(kw)).toLowerCase());
+
 export function categorizeTitle(title, rules) {
-  const n = norm(cleanName(title)).toLowerCase();
-  const r = rules.find((x) => x.keyword && n.includes(norm(cleanName(x.keyword)).toLowerCase()));
+  const r = rules.find((x) => x.keyword && titleHas(title, x.keyword));
   return r ? r.category : "";
 }
 
-// مبلغ‌ها به تومان؛ موجودی null می‌شود اگر در پیامک نباشد
 export function parseSms(raw) {
   if (!isBank(raw)) return null;
   const lines = norm(raw)
@@ -73,17 +71,11 @@ export function parseSms(raw) {
   };
 }
 
-// تاریخ و ساعت امروز به وقت تهران و تقویم شمسی
 export function jnow(now = new Date()) {
   const p = {};
   new Intl.DateTimeFormat("en-u-ca-persian", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone: "Asia/Tehran",
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+    hourCycle: "h23", timeZone: "Asia/Tehran",
   })
     .formatToParts(now)
     .forEach((x) => (p[x.type] = x.value));

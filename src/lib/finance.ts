@@ -24,6 +24,7 @@ export interface Data {
   settings: Record<string, string>;
   balance?: { value: number; at: string } | null;
   categories: string[];
+  parents: Record<string, string>; // زیردسته -> دسته‌ی اصلی
 }
 
 export interface NewTx {
@@ -45,11 +46,14 @@ export type Op =
   | { action: "budget"; category: string; amount: number }
   | { action: "setting"; key: string; value: string }
   | { action: "rule"; keyword: string; category: string }
-  | { action: "category_add"; name: string }
+  | { action: "rule_update"; id: string; keyword: string; category: string }
+  | { action: "rule_delete"; id: string }
+  | { action: "category_add"; name: string; parent?: string }
+  | { action: "category_move"; name: string; parent: string }
   | { action: "category_rename"; from: string; to: string }
   | { action: "category_delete"; name: string };
 
-export const EMPTY: Data = { tx: [], accounts: [], rules: [], budgets: [], settings: {}, categories: [] };
+export const EMPTY: Data = { tx: [], accounts: [], rules: [], budgets: [], settings: {}, categories: [], parents: {} };
 export const DEFAULT_CATS = ["خوراک", "حمل‌ونقل", "قبض", "خرید", "سلامت", "سایر"];
 export const MONTHS = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"];
 
@@ -146,43 +150,89 @@ export function categorize(title: string, rules: string[][]): string {
 }
 
 export function categoriesOf(d: Data): string[] {
+  const parents = d.parents ?? {};
   const all = [
     ...(d.categories ?? []),
+    ...Object.keys(parents),
+    ...Object.values(parents),
     ...d.budgets.map((r) => r[0]),
     ...d.rules.map((r) => r[1]),
     ...d.tx.map((t) => t.category),
   ]
     .map(cleanName)
     .filter(Boolean);
-  // نسخه‌های ظاهراً یکسان فقط یک بار نشان داده می‌شوند
   const seen = new Map<string, string>();
   for (const c of all) if (!seen.has(norm(c))) seen.set(norm(c), c);
   return [...seen.values()];
 }
 
-// موجودی حساب = موجودی داخل آخرین پیامک بانک؛ مبلغ تراکنش‌ها روی آن اثری ندارد
 export function balanceOf(d: Data): number | null {
   return d.balance ? d.balance.value : null;
 }
 
+// ---- دسته‌های اصلی و زیردسته‌ها ----
+export function mainOf(d: Data, name: string): string {
+  return (d.parents ?? {})[name] || name;
+}
+
+export function mainNames(d: Data): string[] {
+  return categoriesOf(d).filter((n) => !(d.parents ?? {})[n]);
+}
+
+export function subsOf(d: Data, main: string): string[] {
+  return categoriesOf(d).filter((n) => (d.parents ?? {})[n] === main);
+}
+
+// خرج هر دسته‌ی اصلی، شامل همه‌ی زیردسته‌هایش
+export function byMain(d: Data, l: Tx[]): Record<string, number> {
+  return l.reduce<Record<string, number>>((m, t) => {
+    const c = mainOf(d, cleanName(t.category || "")) || "نامشخص";
+    m[c] = (m[c] || 0) + t.total;
+    return m;
+  }, {});
+}
+
+// خرج هر زیردسته، و جمع آن در دسته‌ی اصلی‌اش
+export function spentWithParents(d: Data, l: Tx[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const t of l) {
+    const leaf = cleanName(t.category || "") || "نامشخص";
+    out[leaf] = (out[leaf] || 0) + t.total;
+    const main = mainOf(d, leaf);
+    if (main !== leaf) out[main] = (out[main] || 0) + t.total;
+  }
+  return out;
+}
+
+// فقط دو سطح: آیا name می‌تواند زیردسته‌ی parent شود؟
+export function canBeChildOf(d: Data, name: string, parent: string): boolean {
+  if (!parent) return true;
+  if (parent === name) return false;
+  const parents = d.parents ?? {};
+  if (parents[parent]) return false;
+  return !Object.values(parents).some((v) => v === name);
+}
+
+// دوباره‌دسته‌بندی تراکنش‌های مرتبط با یک قانون (همان قاعده‌ی سرور)
+function recategorizeTx(tx: Tx[], oldKw: string | null, oldCat: string, newKw: string | null, rules: string[][]): Tx[] {
+  return tx.map((t) => {
+    if (!t.title || !(t.category === "" || t.category === oldCat)) return t;
+    const related = (oldKw && norm(t.title).includes(norm(oldKw))) || (newKw && norm(t.title).includes(norm(newKw)));
+    if (!related) return t;
+    const next = categorize(t.title, rules);
+    return next === t.category ? t : { ...t, category: next };
+  });
+}
+
 export function applyOp(d: Data, op: Op): Data {
+  const parents = d.parents ?? {};
+  const cats = d.categories ?? [];
   switch (op.action) {
     case "add": {
       const t = op.t;
       const tx: Tx = {
-        id: t.id,
-        date: t.date,
-        time: t.time,
-        type: t.type,
-        subtype: "",
-        total: t.amount,
-        amount: t.amount,
-        rand: 0,
-        balance: 0,
-        account: t.account,
-        title: t.title,
-        source: "manual",
-        category: t.category,
+        id: t.id, date: t.date, time: t.time, type: t.type, subtype: "", total: t.amount, amount: t.amount,
+        rand: 0, balance: 0, account: t.account, title: t.title, source: "manual", category: t.category,
       };
       return { ...d, tx: [...d.tx, tx] };
     }
@@ -199,34 +249,75 @@ export function applyOp(d: Data, op: Op): Data {
     }
     case "setting":
       return { ...d, settings: { ...d.settings, [op.key]: op.value } };
-    case "rule":
+    case "rule": {
       if (d.rules.some((r) => r[0] === op.keyword && r[1] === op.category)) return d;
       return { ...d, rules: [...d.rules, [op.keyword, op.category]] };
+    }
+    case "rule_update": {
+      const old = d.rules.find((r) => r[2] === op.id);
+      if (!old) return d;
+      const kw = cleanName(op.keyword), cat = cleanName(op.category);
+      if (!kw || !cat) return d;
+      const rules = d.rules.map((r) => (r[2] === op.id ? [kw, cat, op.id] : r));
+      return { ...d, rules, tx: recategorizeTx(d.tx, old[0], old[1], kw, rules) };
+    }
+    case "rule_delete": {
+      const old = d.rules.find((r) => r[2] === op.id);
+      if (!old) return d;
+      const rules = d.rules.filter((r) => r[2] !== op.id);
+      return { ...d, rules, tx: recategorizeTx(d.tx, old[0], old[1], null, rules) };
+    }
     case "category_add": {
       const name = cleanName(op.name);
-      const cats = d.categories ?? [];
-      if (!name || cats.some((c) => norm(c) === norm(name))) return d;
-      return { ...d, categories: [...cats, name] };
+      const parent = cleanName(op.parent ?? "");
+      if (!name) return d;
+      const nextCats = cats.some((c) => norm(c) === norm(name)) ? cats : [...cats, name];
+      const nextParents = { ...parents };
+      if (parent && canBeChildOf(d, name, parent)) nextParents[name] = parent;
+      return { ...d, categories: nextCats, parents: nextParents };
+    }
+    case "category_move": {
+      const name = cleanName(op.name), parent = cleanName(op.parent);
+      if (!name) return d;
+      const nextParents = { ...parents };
+      if (!parent) {
+        delete nextParents[name];
+      } else {
+        if (!canBeChildOf(d, name, parent)) return d;
+        nextParents[name] = parent;
+      }
+      return { ...d, parents: nextParents };
     }
     case "category_rename": {
       const from = cleanName(op.from), to = cleanName(op.to);
       if (!to || from === to) return d;
+      const nextParents: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parents)) {
+        if (k === from) continue;
+        nextParents[k] = v === from ? to : v;
+      }
+      if (parents[from]) nextParents[to] = parents[from];
       return {
         ...d,
-        categories: [...new Set([...(d.categories ?? []).filter((c) => c !== from), to])],
+        categories: [...new Set([...cats.filter((c) => c !== from), to])],
+        parents: nextParents,
         tx: d.tx.map((t) => (t.category === from ? { ...t, category: to } : t)),
-        rules: d.rules.map((r) => (r[1] === from ? [r[0], to] : r)),
+        rules: d.rules.map((r) => (r[1] === from ? [r[0], to, r[2]] : r)),
         budgets: d.budgets.map((r) => (r[0] === from ? [to, r[1]] : r)),
       };
     }
     case "category_delete": {
       const name = cleanName(op.name);
+      const gone = new Set([name, ...Object.entries(parents).filter(([, v]) => v === name).map(([k]) => k)]);
+      const nextParents: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parents)) if (!gone.has(k) && !gone.has(v)) nextParents[k] = v;
       return {
         ...d,
-        categories: (d.categories ?? []).filter((c) => c !== name),
-        tx: d.tx.map((t) => (t.category === name ? { ...t, category: "" } : t)),
-        rules: d.rules.filter((r) => r[1] !== name),
-        budgets: d.budgets.filter((r) => r[0] !== name),
+        categories: cats.filter((c) => !gone.has(c)),
+        parents: nextParents,
+        tx: d.tx.map((t) => (gone.has(t.category) ? { ...t, category: "" } : t)),
+        rules: d.rules.filter((r) => !gone.has(r[1])),
+        budgets: d.budgets.filter((r) => !gone.has(r[0])),
       };
     }
   }
@@ -276,7 +367,7 @@ export function yearSummary(d: Data, month: string) {
 
 // دسته‌هایی که از ۸۰٪ سقف بودجه‌شان گذشته‌اند
 export function budgetAlerts(d: Data, month: string): { category: string; spent: number; limit: number }[] {
-  const spent = byCategory(inMonth(d, month, "برداشت"));
+  const spent = spentWithParents(d, inMonth(d, month, "برداشت"));
   return d.budgets
     .map((r) => ({ category: r[0], spent: spent[r[0]] || 0, limit: +r[1] || 0 }))
     .filter((x) => x.limit > 0 && x.spent >= x.limit * 0.8)

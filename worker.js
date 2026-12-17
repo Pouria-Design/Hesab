@@ -1,4 +1,4 @@
-import { categorizeTitle, cleanName, isBank, jnow, parseSms, splitBody } from "./sms-parse.js";
+import { categorizeTitle, cleanName, isBank, jnow, parseSms, splitBody, titleHas } from "./sms-parse.js";
 
 const H = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: H });
@@ -10,10 +10,27 @@ async function sha256Hex(text) {
 
 async function ensureCat(db, name) {
   const n = cleanName(name || "");
-  if (n) await db.prepare("INSERT OR IGNORE INTO categories (name) VALUES (?)").bind(n).run();
+  if (n) await db.prepare("INSERT OR IGNORE INTO categories (name, parent) VALUES (?, '')").bind(n).run();
 }
 
-// پیامک بانک: ثبت تراکنش با عنوان (اگر باشد) و دسته‌ی خودکار
+async function parentOf(db, name) {
+  const r = await db.prepare("SELECT parent FROM categories WHERE name = ?").bind(name).first();
+  return r ? r.parent || "" : "";
+}
+
+async function hasChildren(db, name) {
+  const r = await db.prepare("SELECT COUNT(*) AS n FROM categories WHERE parent = ?").bind(name).first();
+  return !!(r && r.n > 0);
+}
+
+// فقط دو سطح: زیردسته نمی‌تواند فرزند داشته باشد، و دسته‌ی اصلی‌ای که زیردسته دارد نمی‌تواند زیردسته شود
+async function canBeChild(db, name, parent) {
+  if (!parent) return true;
+  if (parent === name) return false;
+  if (await parentOf(db, parent)) return false;
+  return !(await hasChildren(db, name));
+}
+
 async function storeSms(env, body) {
   const { title, raw } = splitBody(body);
   if (!isBank(raw)) return { ignored: true };
@@ -31,7 +48,6 @@ async function storeSms(env, body) {
   const rules = (await env.DB.prepare("SELECT keyword, category FROM rules ORDER BY id").all()).results;
   const category = categorizeTitle(title, rules);
   await ensureCat(env.DB, category);
-  // اگر همین پیامک قبلاً بدون عنوان ثبت شده و حالا عنوان آمده، عنوان و دسته به‌روز می‌شود
   await env.DB.prepare(
     `INSERT INTO tx (id, date, time, type, subtype, total, amount, rand, balance, account, title, source, category, raw, sort_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 'sms', ?, ?, ?)
@@ -42,20 +58,41 @@ async function storeSms(env, body) {
   return { parsed: true };
 }
 
+// بعد از تغییر یا حذف قانون: تراکنش‌های مرتبط دوباره دسته‌بندی می‌شوند
+// فقط تراکنش‌هایی که دسته‌شان خالی است یا برابر دسته‌ی قدیمی قانون است و عنوانشان کلیدواژه‌ی قدیمی یا جدید را دارد
+async function recategorize(db, oldKw, oldCat, newKw) {
+  const rules = (await db.prepare("SELECT keyword, category FROM rules ORDER BY id").all()).results.map((r) => ({
+    keyword: r.keyword,
+    category: r.category,
+  }));
+  const cands = (
+    await db.prepare("SELECT id, title, category FROM tx WHERE title <> '' AND (category = '' OR category = ?)").bind(oldCat).all()
+  ).results;
+  const stmts = [];
+  for (const t of cands) {
+    const related = (oldKw && titleHas(t.title, oldKw)) || (newKw && titleHas(t.title, newKw));
+    if (!related) continue;
+    const next = categorizeTitle(t.title, rules);
+    if (next !== t.category) stmts.push(db.prepare("UPDATE tx SET category = ? WHERE id = ?").bind(next, t.id));
+  }
+  if (stmts.length) await db.batch(stmts);
+}
+
 async function loadAll(env) {
   const db = env.DB;
   const [tx, acc, rules, budgets, settings, cats] = await db.batch([
     db.prepare("SELECT id, date, time, type, subtype, total, amount, rand, balance, account, title, source, category FROM tx ORDER BY sort_at"),
     db.prepare("SELECT last4, name FROM accounts ORDER BY last4"),
-    db.prepare("SELECT keyword, category FROM rules ORDER BY id"),
+    db.prepare("SELECT id, keyword, category FROM rules ORDER BY id"),
     db.prepare("SELECT category, amount FROM budgets"),
     db.prepare("SELECT key, value FROM settings"),
-    db.prepare("SELECT name FROM categories ORDER BY name"),
+    db.prepare("SELECT name, parent FROM categories ORDER BY name"),
   ]);
-  // موجودی حساب = موجودی داخل آخرین پیامک بانک (بدون توجه به مبلغ تراکنش‌ها)
   const lb = await db
     .prepare("SELECT balance, sort_at FROM tx WHERE source = 'sms' AND balance IS NOT NULL ORDER BY sort_at DESC, rowid DESC LIMIT 1")
     .first();
+  const parents = {};
+  for (const c of cats.results) if (c.parent) parents[c.name] = c.parent;
   return {
     tx: tx.results.map((r) => ({
       id: r.id, date: r.date, time: r.time, type: r.type, subtype: r.subtype || "",
@@ -63,10 +100,11 @@ async function loadAll(env) {
       account: r.account || "", title: r.title || "", source: r.source, category: r.category || "",
     })),
     accounts: acc.results.map((r) => [String(r.last4), String(r.name)]),
-    rules: rules.results.map((r) => [r.keyword, r.category]),
+    rules: rules.results.map((r) => [r.keyword, r.category, String(r.id)]),
     budgets: budgets.results.map((r) => [r.category, String(r.amount)]),
     settings: Object.fromEntries(settings.results.map((r) => [r.key, String(r.value)])),
     categories: cats.results.map((r) => r.name),
+    parents,
     balance: lb ? { value: lb.balance, at: lb.sort_at } : null,
   };
 }
@@ -107,7 +145,6 @@ async function apply(env, b) {
         .run();
       return;
     case "rule": {
-      // دوباره‌پذیر: اگر همین قانون وجود دارد، چیزی اضافه نمی‌شود
       const kw = cleanName(b.keyword), cat = cleanName(b.category);
       await ensureCat(db, cat);
       await db
@@ -116,14 +153,52 @@ async function apply(env, b) {
         .run();
       return;
     }
-    case "category_add":
-      await ensureCat(db, b.name);
+    case "rule_update": {
+      const old = await db.prepare("SELECT keyword, category FROM rules WHERE id = ?").bind(b.id).first();
+      if (!old) return;
+      const kw = cleanName(b.keyword), cat = cleanName(b.category);
+      if (!kw || !cat) return;
+      await ensureCat(db, cat);
+      await db.prepare("UPDATE rules SET keyword = ?, category = ? WHERE id = ?").bind(kw, cat, b.id).run();
+      await recategorize(db, old.keyword, old.category, kw);
       return;
+    }
+    case "rule_delete": {
+      const old = await db.prepare("SELECT keyword, category FROM rules WHERE id = ?").bind(b.id).first();
+      if (!old) return;
+      await db.prepare("DELETE FROM rules WHERE id = ?").bind(b.id).run();
+      await recategorize(db, old.keyword, old.category, null);
+      return;
+    }
+    case "category_add": {
+      const name = cleanName(b.name), parent = cleanName(b.parent || "");
+      if (!name) return;
+      await db.prepare("INSERT OR IGNORE INTO categories (name, parent) VALUES (?, '')").bind(name).run();
+      if (parent && (await canBeChild(db, name, parent))) {
+        await db.prepare("INSERT OR IGNORE INTO categories (name, parent) VALUES (?, '')").bind(parent).run();
+        await db.prepare("UPDATE categories SET parent = ? WHERE name = ?").bind(parent, name).run();
+      }
+      return;
+    }
+    case "category_move": {
+      const name = cleanName(b.name), parent = cleanName(b.parent || "");
+      if (!name) return;
+      if (!parent) {
+        await db.prepare("UPDATE categories SET parent = '' WHERE name = ?").bind(name).run();
+        return;
+      }
+      if (!(await canBeChild(db, name, parent))) return;
+      await db.prepare("INSERT OR IGNORE INTO categories (name, parent) VALUES (?, '')").bind(parent).run();
+      await db.prepare("UPDATE categories SET parent = ? WHERE name = ?").bind(parent, name).run();
+      return;
+    }
     case "category_rename": {
       const from = cleanName(b.from), to = cleanName(b.to);
       if (!to || from === to) return;
+      const fromParent = await parentOf(db, from);
       await db.batch([
-        db.prepare("INSERT OR IGNORE INTO categories (name) VALUES (?)").bind(to),
+        db.prepare("INSERT OR IGNORE INTO categories (name, parent) VALUES (?, ?)").bind(to, fromParent),
+        db.prepare("UPDATE categories SET parent = ? WHERE parent = ?").bind(to, from),
         db.prepare("DELETE FROM categories WHERE name = ?").bind(from),
         db.prepare("UPDATE tx SET category = ? WHERE category = ?").bind(to, from),
         db.prepare("UPDATE rules SET category = ? WHERE category = ?").bind(to, from),
@@ -133,12 +208,15 @@ async function apply(env, b) {
     }
     case "category_delete": {
       const name = cleanName(b.name);
-      await db.batch([
-        db.prepare("DELETE FROM categories WHERE name = ?").bind(name),
-        db.prepare("UPDATE tx SET category = '' WHERE category = ?").bind(name),
-        db.prepare("DELETE FROM rules WHERE category = ?").bind(name),
-        db.prepare("DELETE FROM budgets WHERE category = ?").bind(name),
-      ]);
+      const kids = (await db.prepare("SELECT name FROM categories WHERE parent = ?").bind(name).all()).results.map((r) => r.name);
+      const stmts = [];
+      for (const g of [name, ...kids]) {
+        stmts.push(db.prepare("UPDATE tx SET category = '' WHERE category = ?").bind(g));
+        stmts.push(db.prepare("DELETE FROM rules WHERE category = ?").bind(g));
+        stmts.push(db.prepare("DELETE FROM budgets WHERE category = ?").bind(g));
+        stmts.push(db.prepare("DELETE FROM categories WHERE name = ?").bind(g));
+      }
+      await db.batch(stmts);
       return;
     }
     default:
@@ -151,7 +229,6 @@ export default {
     const url = new URL(request.url);
     if (url.pathname !== "/api" && url.pathname !== "/sms") return env.ASSETS.fetch(request);
     if (!env.APP_TOKEN || url.searchParams.get("token") !== env.APP_TOKEN) return json({ ok: false, error: "auth" }, 401);
-
     try {
       if (url.pathname === "/sms") {
         if (request.method !== "POST") return json({ ok: false }, 405);

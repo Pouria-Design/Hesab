@@ -2,7 +2,7 @@
 
 import { useFinance } from "@/context/finance-context";
 import { useTheme } from "@/context/theme-context";
-import { MONTHS, balanceOf, budgetAlerts, byCategory, faNum, forecastSpend, inMonth, jnow, norm, recentTx, sumOf, toFaDigits, toFaMoney, type Tx, yearSummary } from "@/lib/finance";
+import { MONTHS, balanceOf, budgetAlerts, byCategory, byMain, faNum, forecastSpend, inMonth, jnow, norm, recentTx, sumOf, toFaDigits, toFaMoney, type Tx, yearSummary } from "@/lib/finance";
 import type { ApexOptions } from "apexcharts";
 import dynamic from "next/dynamic";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -151,7 +151,7 @@ export default function DashboardView() {
   const inc = sumOf(inMonth(data, month, "واریز"));
   const bal = balanceOf(data);
 
-  const cats = (Object.entries(byCategory(expenses)) as [string, number][]).sort((a, b) => b[1] - a[1]);
+  const cats = (Object.entries(byMain(data, expenses)) as [string, number][]).sort((a, b) => b[1] - a[1]);
   const catColor = (i: number) => PALETTE[i % PALETTE.length];
 
   const today = jnow().date;
