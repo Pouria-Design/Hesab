@@ -26,6 +26,8 @@ export default function CategoriesView() {
   const [editRule, setEditRule] = useState<string | null>(null);
   const [rkw, setRkw] = useState("");
   const [rcat, setRcat] = useState("");
+  const [kIgnore, setKIgnore] = useState(false);
+  const [rIgnore, setRIgnore] = useState(false);
 
   if (!month) return null;
 
@@ -86,10 +88,11 @@ export default function CategoriesView() {
   const startRuleEdit = (r: string[]) => {
     setEditRule(r[2] ?? null);
     setRkw(r[0]);
-    setRcat(r[1]);
+    setRcat(r[1] === IGNORE_CAT ? "" : r[1]);
+    setRIgnore(r[1] === IGNORE_CAT);
   };
   const saveRule = () => {
-    const k = cleanName(rkw), c = cleanName(rcat);
+    const k = cleanName(rkw), c = rIgnore ? IGNORE_CAT : cleanName(rcat);
     if (editRule && k && c) write({ action: "rule_update", id: editRule, keyword: k, category: c });
     setEditRule(null);
   };
@@ -97,10 +100,12 @@ export default function CategoriesView() {
     if (confirm(`قانون «${k}» حذف شود؟ تراکنش‌های مرتبط دوباره دسته‌بندی می‌شوند.`)) write({ action: "rule_delete", id });
   };
   const addRule = () => {
-    if (!kw.trim() || !kc.trim()) return;
-    write({ action: "rule", keyword: kw.trim(), category: cleanName(kc) });
+    const cat = kIgnore ? IGNORE_CAT : cleanName(kc);
+    if (!kw.trim() || !cat) return;
+    write({ action: "rule", keyword: kw.trim(), category: cat });
     setKw("");
     setKc("");
+    setKIgnore(false);
   };
 
   const donut: ApexOptions = {
@@ -259,23 +264,29 @@ export default function CategoriesView() {
             ))}
 
             <div className="flex flex-wrap items-center gap-2 pr-6">
-              {pickable(m).length ? (
+              <input
+                className={`${input} h-9 w-auto min-w-44 text-xs`}
+                placeholder="نام زیردسته‌ی جدید"
+                value={subDraft[m] ?? ""}
+                onChange={(e) => setSubDraft({ ...subDraft, [m]: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") addSub(m);
+                }}
+              />
+              <button type="button" onClick={() => addSub(m)} className={`${btnSec} ${small}`}>افزودن</button>
+              {pickable(m).length > 0 && (
                 <select
-                  className={`${input} h-9 w-auto min-w-56 text-xs`}
+                  className={`${input} h-9 w-auto min-w-52 text-xs`}
                   value=""
                   onChange={(e) => {
                     if (e.target.value) moveSub(e.target.value, m);
                   }}
                 >
-                  <option value="" disabled>افزودن زیردسته از دسته‌های دارای کلیدواژه…</option>
+                  <option value="" disabled>یا از دسته‌های دارای کلیدواژه انتخاب کن…</option>
                   {pickable(m).map((c) => (
                     <option key={c} value={c}>{c}</option>
                   ))}
                 </select>
-              ) : (
-                <span className={muted}>
-                  دسته‌ای با کلیدواژه برای افزودن به اینجا نیست. ابتدا برای یک دسته، کلیدواژه بساز.
-                </span>
               )}
             </div>
           </div>
@@ -307,12 +318,13 @@ export default function CategoriesView() {
           editRule !== null && editRule === r[2] ? (
             <div key={`edit-${i}`} className="grid grid-cols-1 gap-2 border-b border-gray-100 py-2 sm:grid-cols-[1fr_1fr_auto_auto] dark:border-gray-800">
               <input className={input} value={rkw} onChange={(e) => setRkw(e.target.value)} placeholder="کلیدواژه" />
-              <select className={input} value={rcat} onChange={(e) => setRcat(e.target.value)}>
-                <option value={IGNORE_CAT}>نادیده گرفتن (حذف از حساب‌ها)</option>
-                {cats.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
+              <div className="flex flex-col gap-2">
+                <input className={input} list="cats" value={rcat} disabled={rIgnore} onChange={(e) => setRcat(e.target.value)} placeholder="دسته (تایپ کن یا انتخاب کن)" />
+                <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
+                  <input type="checkbox" checked={rIgnore} onChange={(e) => setRIgnore(e.target.checked)} />
+                  نادیده گرفتن (حذف از حساب‌ها)
+                </label>
+              </div>
               <button type="button" onClick={saveRule} className={`${btnPri} ${small}`}>ذخیره</button>
               <button type="button" onClick={() => setEditRule(null)} className={`${btnSec} ${small}`}>انصراف</button>
             </div>
@@ -329,13 +341,13 @@ export default function CategoriesView() {
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto]">
           <input className={input} placeholder="کلیدواژه" value={kw} onChange={(e) => setKw(e.target.value)} />
-          <select className={input} value={kc} onChange={(e) => setKc(e.target.value)}>
-            <option value="">زیردسته را انتخاب کن</option>
-            <option value={IGNORE_CAT}>نادیده گرفتن (حذف از حساب‌ها)</option>
-                {cats.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
+          <div className="flex flex-col gap-2">
+            <input className={input} list="cats" placeholder="دسته (تایپ کن یا انتخاب کن)" value={kc} disabled={kIgnore} onChange={(e) => setKc(e.target.value)} />
+            <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
+              <input type="checkbox" checked={kIgnore} onChange={(e) => setKIgnore(e.target.checked)} />
+              نادیده گرفتن (حذف از حساب‌ها)
+            </label>
+          </div>
           <button type="button" onClick={addRule} className={btnPri}>افزودن قانون</button>
         </div>
       </div>
